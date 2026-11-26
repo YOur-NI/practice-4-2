@@ -5,7 +5,7 @@ import { createBookFromForm } from "./task4-integration";
 import { filterByTitle, sortBooks } from './task5-utils';
 import { BookCatalog } from './task6-classes';
 import { Wishlist } from './task7-wishlist';
-import { fetchBooks, saveBooks } from './mock-api';
+import { fetchBooks, saveBook, deleteBook } from './api';
 
 type AsyncState<T> =
   | { status: 'idle' }
@@ -14,7 +14,7 @@ type AsyncState<T> =
   | { status: 'error', message: string };
 
 let state: AsyncState<Book[]> = { status: 'loading' };
-let formErrorMessage = ''
+let errorMessage = ''
 
 // ============================================================
 // ИСХОДНОЕ СОСТОЯНИЕ
@@ -22,16 +22,25 @@ let formErrorMessage = ''
 let catalog = new BookCatalog('main', []);
 let wishlist = new Wishlist();
 
+function showTemporaryError(error: unknown): void {
+  errorMessage = error instanceof Error ? error.message : 'Неизвестная ошибка';
+  render();
+  setTimeout(() => {
+    errorMessage = '';
+    render();
+  }, 3000);
+}
+
 function render() {
   const bookList = document.querySelector('#bookList') as HTMLDivElement;
-  const errorMessage = document.querySelector('#errorMessage') as HTMLDivElement;
+  const errorEl = document.querySelector('#errorMessage') as HTMLDivElement;
 
   // Отображение временной ошибки формы
-  if (formErrorMessage) {
-    errorMessage.textContent = formErrorMessage;
-    errorMessage.style.color = 'red';
+  if (errorMessage) {
+    errorEl.textContent = errorMessage;
+    errorEl.style.color = 'red';
   } else {
-    errorMessage.textContent = '';
+    errorEl.textContent = '';
   }
 
   switch (state.status) {
@@ -100,7 +109,6 @@ const form = document.querySelector('#bookForm') as HTMLFormElement;
 const filterBtn = document.querySelector('#applyFilters') as HTMLButtonElement;
 const authorInput = document.querySelector('#filterAuthor') as HTMLInputElement;
 const yearInput = document.querySelector('#filterYear') as HTMLInputElement;
-const errorMessage = document.querySelector('#errorMessage') as HTMLDivElement;
 const searchInput = document.querySelector('#searchInput') as HTMLInputElement;
 const sortBySelect = document.querySelector('#sortBy') as HTMLSelectElement;
 
@@ -112,7 +120,7 @@ function createBookCard(book: Book): HTMLDivElement {
   card.className = 'book-card';
 
   const titleEl = document.createElement('h3');
-  titleEl.textContent = `${book.title} — ${book.authors.join(', ')}${book.year ? `, ${book.year}` : ''}`;
+  titleEl.textContent = `${book.title} — ${book.authors.join(', ')}${book.year ?`, ${book.year}`: ''}`;
   card.append(titleEl);
 
   if (book.rating !== undefined) {
@@ -126,22 +134,15 @@ function createBookCard(book: Book): HTMLDivElement {
   deleteBtn.textContent = 'Удалить';
   deleteBtn.addEventListener('click', async () => {
     if (state.status !== 'success') return;
-    
+
+    const rest = state.data.filter((b) => b.id !== book.id);
     try {
+      await deleteBook(book.id);
       catalog.removeBook(book.id);
-      const newBooksArray = catalog.getBooks();
-      
-      await saveBooks(newBooksArray);
-      
-      state = { status: 'success', data: newBooksArray };
+      state = { status: 'success', data: rest };
       render();
     } catch (error) {
-      formErrorMessage = error instanceof Error ? error.message : 'Ошибка удаления книги';
-      render();
-      setTimeout(() => {
-        formErrorMessage = '';
-        render();
-      }, 3000);
+      showTemporaryError(error);
     }
   });
   card.append(deleteBtn);
@@ -210,34 +211,27 @@ function updateView() {
 // ============================================================
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  formErrorMessage = ''; // Сброс перед новой попыткой
-  render();
+  errorMessage = '';
+
+  let newBook: Book;
+  try {
+    const formData = new FormData(form);
+    newBook = createBookFromForm(formData);
+  } catch (error) {
+    showTemporaryError(error);
+    return;
+  }
 
   if (state.status !== 'success') return;
 
   try {
-    const formData = new FormData(form);
-    const newBook = createBookFromForm(formData);
-
-    const currentBooks = state.data;
-    const newBooksArray = [...currentBooks, newBook];
-
-    await saveBooks(newBooksArray);
-
-    // Успех: обновляем модель и состояние
-    catalog = new BookCatalog('main', newBooksArray);
-    state = { status: 'success', data: newBooksArray };
+    const savedBook = await saveBook(newBook); // сервер присвоил id
+    catalog.addBook(savedBook);
+    state = { status: 'success', data: [...state.data, savedBook] };
     form.reset();
     render();
   } catch (error) {
-    // Обработка ошибок сохранения (не меняем status на 'error', чтобы не потерять список)
-    formErrorMessage = error instanceof Error ? error.message : 'Ошибка сохранения книги';
-    render();
-    
-    setTimeout(() => {
-      formErrorMessage = '';
-      render();
-    }, 3000);
+    showTemporaryError(error); // список не трогаем
   }
 });
 
